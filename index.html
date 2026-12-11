@@ -34,7 +34,7 @@ table.l th{background:#f1f3f7}tr.we td{background:#ff0}tr.hol td{background:#cfe
 @media print{body{background:#fff}.no-print{display:none!important}.wrap{margin:0;overflow:visible}.sh{padding:0}
 @page{size:letter landscape;margin:0}body{padding:10mm 13mm}.sh td,.sh th{height:17px}.sigs{margin-top:40px}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 </style></head><body>
-<header class="no-print"><h1>🗓 DTR / Attendance Summary <small style="font-weight:normal;opacity:.7">v2 · midnight-out fix</small></h1>
+<header class="no-print"><h1>🗓 DTR / Attendance Summary <small style="font-weight:normal;opacity:.7">v4 · EL + half-day leaves</small></h1>
 <button id="b-dtr" onclick="tab('dtr')">✍ DTR Input</button><button id="b-sheet" onclick="tab('sheet')">🖨 Print Sheet</button><button id="b-emp" onclick="tab('emp')">🏢 Employers</button><button id="b-cut" onclick="tab('cut')">📅 Cut-offs</button><button id="b-set" onclick="tab('set')">⚙ Settings</button>
 <span id="st" style="font-size:12px;opacity:.8"></span></header>
 <div id="app"></div>
@@ -42,7 +42,8 @@ table.l th{background:#f1f3f7}tr.we td{background:#ff0}tr.hol td{background:#cfe
 const DAYS=['SUN','MON','TUES','WEDS','THURS','FRI','SAT'],FULL=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'],
 MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'],
 MF=['January','February','March','April','May','June','July','August','September','October','November','December'],
-ST=[['','—'],['VL','VL'],['SL','SL'],['Half','Half day'],['Absent','Absent']];
+ST=[['','—'],['VL','VL'],['SL','SL'],['EL','EL'],['Half','Half day'],['HVL','Half Day VL'],['HSL','Half Day SL'],['HEL','Half Day EL'],['Absent','Absent']];
+const HALF={Half:'HD',HVL:'HD VL',HSL:'HD SL',HEL:'HD EL'}; /* half-day statuses: only the worked half counts for late/UT */
 let db,ui={tab:'dtr',co:'RCM',emp:null,idx:0,csv:null,zoom:.85};
 const $=s=>document.querySelector(s),p2=n=>String(n).padStart(2,'0'),key=d=>d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate());
 const uid=()=>'e'+Math.random().toString(36).slice(2,8),esc=s=>String(s||'').replace(/"/g,'&quot;');
@@ -89,14 +90,14 @@ const dates=P=>{const a=[];for(let d=new Date(P.s);d<=P.e;d.setDate(d.getDate()+
 function tm(v){if(!v)return null;const a=v.split(':');return +a[0]*60+ +a[1]}
 function f12(v){if(!v)return'';let[h,m]=v.split(':').map(Number);const a=h>=12?'PM':'AM';h=h%12||12;return h+':'+p2(m)+' '+a}
 function late(i){let l=Math.max(0,i-450);const g=+db.set.grace||0;if(l<=g)return 0;return db.set.mode=='excess'?l-g:l}
-function calc(r,dow,hol){if(!r||hol||dow==0||dow==6||!r.in||(r.st&&r.st!='Half'))return 0;const i=tm(r.in),o=tm(r.out),std=dow==5?990:1050;
+function calc(r,dow,hol){if(!r||hol||dow==0||dow==6||!r.in||(r.st&&!HALF[r.st]))return 0;const i=tm(r.in),o=tm(r.out),std=dow==5?990:1050;
  const over=o!=null&&o<i; /* OUT earlier than IN (e.g. 12:00 AM, 1:00 AM) = went home after midnight: no undertime */
  if(over)return i<720?late(i):0;
  const auto=!r.st&&o!=null&&(o<=720||i>=720); /* morning-only (out by 12:00 noon) or afternoon-only (in at/after 12:00) = half day: no full-day undertime */
- if(r.st=='Half'||auto)return i<720?late(i):(o!=null?Math.max(0,std-o):0); /* half day: morning in = late only; afternoon in = undertime only */
+ if(HALF[r.st]||auto)return i<720?late(i):(o!=null?Math.max(0,std-o):0); /* half day: morning in = late only; afternoon in = undertime only */
  let l=late(i);if(o!=null)l+=Math.max(0,std-o);return l}
 function info(e,d){const k=key(d),dow=d.getDay(),r=(db.dtr[e.id]||{})[k]||{},st=r.st||'',hol=!!(db.hol[ui.co]||{})[k]||st=='Holiday';
- const m=e.nolate?0:calc(r,dow,hol),t=st=='VL'||st=='SL'?st:st=='Half'?'HD'+(m?' '+m+' mins':''):st=='Absent'?'ABS':m?m+' mins':'';return{k,dow,r,st,hol,m,t}}
+ const m=e.nolate?0:calc(r,dow,hol),t=st=='VL'||st=='SL'||st=='EL'?st:HALF[st]?HALF[st]+(m?' '+m+' mins':''):st=='Absent'?'ABS':m?m+' mins':'';return{k,dow,r,st,hol,m,t}}
 function norm(s){return(s||'').toLowerCase().replace(/[^a-z0-9 ]/g,' ').split(/\s+/).filter(Boolean)}
 function tokEq(a,b){return a==b||(a.length==1&&b[0]==a)||(b.length==1&&a[0]==b)||(a.length>=3&&b.length>=3&&a.slice(0,3)==b.slice(0,3))}
 function match(e,n){const b=norm(n);return[e.name,e.alias].some(x=>{const a=norm(x);if(!a.length||!b.length)return false;
@@ -129,14 +130,19 @@ function vDtr(){const P=period(ui.idx),E=emps();let h=topbar()+uploadRow();
  /* overtime on same page */
  const R=otFor(e,P);let s=0;
  h+=`<div class="panel"><div class="big">Overtime — ${e.name}</div><table class="l"><tr><th>Date</th><th>Day</th><th>Start</th><th>End</th><th>Hours</th><th></th></tr>
- ${R.map(x=>{s+=+x.o.h;const[y,m,dd]=x.o.d.split('-').map(Number);return`<tr><td>${dd}-${MON[m-1]}-${String(y).slice(2)}</td><td>${FULL[new Date(y,m-1,dd).getDay()]}</td><td>${f12(x.o.s)}</td><td>${f12(x.o.e)}</td><td>${+(+x.o.h).toFixed(2)}</td><td><button class="btn r" onclick="db.ot.splice(${x.i},1);save();render()">×</button></td></tr>`}).join('')||'<tr><td colspan="6" style="color:#888">No OT in this cut-off yet.</td></tr>'}
+ ${R.map(x=>{s+=+x.o.h;const[y,m,dd]=x.o.d.split('-').map(Number);return`<tr style="${isHol(x.o.d)?'background:#cfe8ff':''}"><td>${dd}-${MON[m-1]}-${String(y).slice(2)}</td><td>${FULL[new Date(y,m-1,dd).getDay()]}${holTag(x.o.d)}</td><td>${f12(x.o.s)}</td><td>${f12(x.o.e)}</td><td>${+(+x.o.h).toFixed(2)}</td><td><button class="btn r" onclick="db.ot.splice(${x.i},1);save();render()">×</button></td></tr>`}).join('')||'<tr><td colspan="6" style="color:#888">No OT in this cut-off yet.</td></tr>'}
  <tr><th colspan="4">Total OT (hrs)</th><th>${+s.toFixed(2)}</th><th></th></tr></table>
  <div class="row"><b>Add OT manually:</b><input type="date" id="md" min="${key(P.s)}" max="${key(P.e)}"><input type="time" id="ms"><input type="time" id="me"><input type="number" id="mh" step="0.01" placeholder="hrs (auto)" style="width:100px"><button class="btn" onclick="ma('${e.name.replace(/'/g,"\\'")}')">Add</button></div>
  </div>`;
  return h}
 function sr(k,f,v){const o=db.dtr[ui.emp]=db.dtr[ui.emp]||{},r=o[k]=o[k]||{};r[f]=v;if(!r.in&&!r.out&&!r.st)delete o[k];save();
  if(f=='st')return render();const e=emps().find(x=>x.id==ui.emp);let tot=0;dates(period(ui.idx)).forEach(d=>{const I=info(e,d);tot+=I.m;if(I.k==k)$('#lu'+k).textContent=I.t});$('#tt').textContent=tot}
-function th(k){const H=db.hol[ui.co]=db.hol[ui.co]||{};if(H[k])delete H[k];else H[k]=1;save();render()}
+function th(k){const H=db.hol[ui.co]=db.hol[ui.co]||{};
+ if(H[k])delete H[k];else{const n=prompt('Holiday name (optional, shown on the printout, e.g. Bonifacio Day):','');if(n===null)return render();H[k]=(n||'').trim()||1}
+ save();render()}
+/* holiday helpers: name (or '') for a date key; tag shown beside the day on printouts */
+const holName=k=>{const v=(db.hol[ui.co]||{})[k];return v&&v!==1?String(v):''},isHol=k=>!!(db.hol[ui.co]||{})[k];
+const holTag=k=>isHol(k)?' <b style="color:#06c">(Holiday)</b>':'';
 function ma(n){const d=$('#md').value,s=$('#ms').value,e=$('#me').value;let h=parseFloat($('#mh').value);
  if(isNaN(h)&&s&&e){let x=tm(e)-tm(s);if(x<0)x+=1440;h=+(x/60).toFixed(2)}
  if(!d||!(h>0))return alert('Fill the date and times (or hours).');db.ot.push({n,d,s,e,h});save();render()}
@@ -177,14 +183,17 @@ function vSheet(){const P=period(ui.idx),E=emps(),V=E.filter(e=>!e.hide);let h=t
  const tot={};V.forEach(e=>tot[e.id]=0);
  h+=`<div class="wrap"><div class="sh" style="zoom:${ui.zoom}"><div class="t">${co().title}</div><div>ATTENDANCE SUMMARY</div><div>PAYROLL PERIOD (${P.lab})</div><div>Attendance Period (${P.att})</div>
  <table><tr><th colspan="2" rowspan="2">DATE</th>${V.map(e=>`<th colspan="3">${e.name}</th>`).join('')}</tr><tr>${V.map(()=>'<th>IN</th><th>OUT</th><th>L/UT</th>').join('')}</tr>`;
- dates(P).forEach(d=>{const we=d.getDay()==0||d.getDay()==6;h+=`<tr style="${we?'background:#ff0':''}"><td class="dt">${d.getDate()}-${MON[d.getMonth()]}</td><td class="dy">${DAYS[d.getDay()]}</td>`;
+ dates(P).forEach(d=>{const we=d.getDay()==0||d.getDay()==6,hk=isHol(key(d));h+=`<tr style="${hk?'background:#cfe8ff':we?'background:#ff0':''}"><td class="dt">${d.getDate()}-${MON[d.getMonth()]}</td><td class="dy">${DAYS[d.getDay()]}${hk?' (HOL)':''}</td>`;
   V.forEach(e=>{const I=info(e,d);tot[e.id]+=I.m;
    h+=I.hol&&!I.r.in&&!I.r.out&&!I.st?'<td colspan="3">Holiday</td>':`<td>${f12(I.r.in)}</td><td>${f12(I.r.out)}</td><td>${I.t}</td>`});h+='</tr>'});
- h+='</table>';if(db.notes[P.k])h+=`<div class="note">${db.notes[P.k]}</div>`;
+ h+='</table>';
+ const HL=dates(P).filter(d=>isHol(key(d)));
+ if(HL.length)h+=`<div class="note" style="background:#cfe8ff">HOLIDAY: ${HL.map(d=>`${d.getDate()}-${MON[d.getMonth()]} (${DAYS[d.getDay()]})${holName(key(d))?' - '+holName(key(d)):''}`).join('; ')}</div>`;
+ if(db.notes[P.k])h+=`<div class="note">${db.notes[P.k]}</div>`;
  h+=`<div class="late">${V.filter(e=>!e.nolate).map(e=>`<div><i>Late:</i> ${e.name} <span class="o">${tot[e.id]}</span> mins</div>`).join('')}</div><div class="ots">`;
  V.forEach(e=>{const R=otFor(e,P);if(!R.length)return;let s=0;
   h+=`<div class="ot"><h4>${e.name}</h4><table>${R.map(x=>{s+=+x.o.h;const[y,m,dd]=x.o.d.split('-').map(Number);
-   return`<tr><td>${dd}-${MON[m-1]}-${String(y).slice(2)}</td><td>${FULL[new Date(y,m-1,dd).getDay()]}</td><td>${f12(x.o.s)}</td><td>${f12(x.o.e)}</td><td>${+(+x.o.h).toFixed(2)}</td></tr>`}).join('')}
+   return`<tr style="${isHol(x.o.d)?'background:#cfe8ff':''}"><td>${dd}-${MON[m-1]}-${String(y).slice(2)}</td><td>${FULL[new Date(y,m-1,dd).getDay()]}${isHol(x.o.d)?' (Holiday)':''}</td><td>${f12(x.o.s)}</td><td>${f12(x.o.e)}</td><td>${+(+x.o.h).toFixed(2)}</td></tr>`}).join('')}
    <tr class="tot"><td colspan="4">Total OT (hrs)</td><td>${+s.toFixed(2)}</td></tr></table></div>`});
  return h+'</div>'+sigHtml()+'</div></div>'}
 function tl(c,id){const e=db.cos[c].emps.find(x=>x.id==id);e.nolate=!e.nolate;save();render()}
