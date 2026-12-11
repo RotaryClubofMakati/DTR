@@ -90,7 +90,10 @@ function tm(v){if(!v)return null;const a=v.split(':');return +a[0]*60+ +a[1]}
 function f12(v){if(!v)return'';let[h,m]=v.split(':').map(Number);const a=h>=12?'PM':'AM';h=h%12||12;return h+':'+p2(m)+' '+a}
 function late(i){let l=Math.max(0,i-450);const g=+db.set.grace||0;if(l<=g)return 0;return db.set.mode=='excess'?l-g:l}
 function calc(r,dow,hol){if(!r||hol||dow==0||dow==6||!r.in||(r.st&&r.st!='Half'))return 0;const i=tm(r.in),o=tm(r.out),std=dow==5?990:1050;
- if(r.st=='Half')return i<720?late(i):(o!=null?Math.max(0,std-o):0); /* half day: morning in = late only; afternoon in = undertime only */
+ const over=o!=null&&o<i; /* OUT earlier than IN (e.g. 12:00 AM, 1:00 AM) = went home after midnight: no undertime */
+ if(over)return i<720?late(i):0;
+ const auto=!r.st&&o!=null&&(o<=720||i>=720); /* morning-only (out by 12:00 noon) or afternoon-only (in at/after 12:00) = half day: no full-day undertime */
+ if(r.st=='Half'||auto)return i<720?late(i):(o!=null?Math.max(0,std-o):0); /* half day: morning in = late only; afternoon in = undertime only */
  let l=late(i);if(o!=null)l+=Math.max(0,std-o);return l}
 function info(e,d){const k=key(d),dow=d.getDay(),r=(db.dtr[e.id]||{})[k]||{},st=r.st||'',hol=!!(db.hol[ui.co]||{})[k]||st=='Holiday';
  const m=e.nolate?0:calc(r,dow,hol),t=st=='VL'||st=='SL'?st:st=='Half'?'HD'+(m?' '+m+' mins':''):st=='Absent'?'ABS':m?m+' mins':'';return{k,dow,r,st,hol,m,t}}
