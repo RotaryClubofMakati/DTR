@@ -169,7 +169,7 @@ function imp(){const c=ui.csv,m=c.m;let add=0,skip=0;
 function vSheet(){const P=period(ui.idx),E=emps(),V=E.filter(e=>!e.hide);let h=topbar();
  h+=`<div class="row"><b>Include:</b>${E.map(e=>`<label class="chip"><input type="checkbox" ${e.hide?'':'checked'} onchange="tg('${e.id}')">${e.name}</label>`).join('')}
  <label>Print size <select onchange="ui.zoom=+this.value;render()">${[1,.95,.9,.85,.8,.75,.7,.6].map(z=>`<option value="${z}" ${z==ui.zoom?'selected':''}>${Math.round(z*100)}%</option>`).join('')}</select></label>
- <span style="flex:1"></span><button class="btn g" onclick="doPrint()">🖨 Print (landscape)</button></div></div>`;
+ <span style="flex:1"></span><button class="btn" onclick="savePdf()">⬇ Save PDF</button><button class="btn g" onclick="doPrint()">🖨 Print (landscape)</button></div></div>`;
  if(!V.length)return h+'<div class="panel">No employees selected.</div>';
  const tot={};V.forEach(e=>tot[e.id]=0);
  h+=`<div class="wrap"><div class="sh" style="zoom:${ui.zoom}"><div class="t">${co().title}</div><div>ATTENDANCE SUMMARY</div><div>PAYROLL PERIOD (${P.lab})</div><div>Attendance Period (${P.att})</div>
@@ -222,6 +222,43 @@ function vCut(){const y=Math.floor(ui.idx/24);
  <table class="l"><tr><th>Payroll Period</th><th>Attendance (Cut-off)</th><th></th></tr>`;
  for(let i=y*24;i<y*24+24;i++){const P=period(i);h+=`<tr style="${i==ui.idx?'background:#fff6cc':''}"><td>${P.lab}</td><td>${P.att}</td><td><button class="btn" onclick="ui.idx=${i};tab('dtr')">Open</button></td></tr>`}
  return h+'</table></div>'}
+/* Save PDF: draws the sheet straight into a Letter landscape PDF (no outside library) */
+function savePdf(){const el=document.querySelector('.sh');if(!el)return;
+ const box=document.createElement('div'),c=el.cloneNode(true);box.style.cssText='position:absolute;left:-20000px;top:0';c.style.zoom=1;c.style.padding='1px';
+ c.querySelectorAll('td,th').forEach(x=>x.style.height='17px');const sg=c.querySelector('.sigs');if(sg)sg.style.marginTop='40px';
+ box.appendChild(c);document.body.appendChild(box);
+ const O=c.getBoundingClientRect(),rel=r=>({x:r.left-O.left,y:r.top-O.top,w:r.width,h:r.height}),items=[];
+ const rgb=v=>{const a=(v.match(/[\d.]+/g)||[]).map(Number);return a.length<3||a[3]===0?null:a.slice(0,3).map(n=>(n/255).toFixed(3)).join(' ')};
+ const E=[...c.querySelectorAll('*')];
+ E.forEach(x=>{const b=rgb(getComputedStyle(x).backgroundColor);if(b)items.push({...rel(x.getBoundingClientRect()),fill:b})});
+ E.forEach(x=>{const s=getComputedStyle(x),r=rel(x.getBoundingClientRect());
+  [['Top',r.x,r.y,r.w,0],['Bottom',r.x,r.y+r.h,r.w,0],['Left',r.x,r.y,0,r.h],['Right',r.x+r.w,r.y,0,r.h]].forEach(([n,x1,y1,w,h])=>{
+   const col=rgb(s['border'+n+'Color']);if(col&&parseFloat(s['border'+n+'Width'])&&s['border'+n+'Style']!='none')items.push({x:x1,y:y1,w,h,line:col})})});
+ const tw=document.createTreeWalker(c,NodeFilter.SHOW_TEXT),rg=document.createRange();
+ for(let n;n=tw.nextNode();){const s=getComputedStyle(n.parentElement),col=rgb(s.color),re=/\S+/g;let m;
+  while(m=re.exec(n.data)){rg.setStart(n,m.index);rg.setEnd(n,m.index+m[0].length);const r=rel(rg.getBoundingClientRect());
+   items.push({...r,text:m[0],col,size:parseFloat(s.fontSize),bold:parseInt(s.fontWeight)>=600})}
+  if(n.parentElement.tagName=='U'&&n.data.trim()){rg.selectNodeContents(n);const r=rel(rg.getBoundingClientRect());items.push({x:r.x,y:r.y+r.h-1,w:r.w,h:0,line:col})}}
+ /* page layout: same size as printing; never cut through a row, an OT block or the signatures */
+ const PW=792,PH=612,MX=37,MY=28,k=Math.min(ui.zoom*.75,(PW-2*MX)/O.width),max=(PH-2*MY)/k;
+ const keep=[...c.querySelectorAll('tr,.note,.late,.ot,.sigs')].map(x=>rel(x.getBoundingClientRect())),cuts=[0];
+ for(let y=0;O.height-y>max;){let z=y+max,hit;while(hit=keep.find(b=>b.y<z-.5&&b.y+b.h>z+.5&&b.y>y+1))z=hit.y;y=z;cuts.push(y)}
+ box.remove();
+ const WA={'–':150,'—':151,'‘':145,'’':146,'“':147,'”':148,'•':149,'…':133};
+ const pstr=t=>[...t].map(ch=>{const n=WA[ch]||ch.charCodeAt(0);return n>255?'?':String.fromCharCode(n)}).join('').replace(/[\\()]/g,'\\$&');
+ const f=n=>n.toFixed(2),pages=cuts.map((top,p)=>{const end=p+1<cuts.length?cuts[p+1]:O.height+1,X=v=>f(MX+v*k),Y=v=>f(PH-MY-(v-top)*k);
+  return items.filter(i=>i.y+i.h/2>=top-.5&&i.y+i.h/2<end-.5).map(i=>
+   i.fill?`${i.fill} rg ${X(i.x)} ${Y(i.y+i.h)} ${f(i.w*k)} ${f(i.h*k)} re f`:
+   i.line?`${i.line} RG ${f(.75*k)} w ${X(i.x)} ${Y(i.y)} m ${X(i.x+i.w)} ${Y(i.y+i.h)} l S`:
+   `BT /F${i.bold?2:1} ${f(i.size*k)} Tf ${i.col} rg ${X(i.x)} ${Y(i.y+i.h*.79)} Td (${pstr(i.text)}) Tj ET`).join('\n')});
+ const font=n=>`<</Type/Font/Subtype/Type1/BaseFont/${n}/Encoding/WinAnsiEncoding>>`;
+ const obj=['<</Type/Catalog/Pages 2 0 R>>',`<</Type/Pages/Count ${pages.length}/Kids[${pages.map((_,i)=>(5+i*2)+' 0 R').join(' ')}]>>`,font('Helvetica'),font('Helvetica-Bold')];
+ pages.forEach((t,i)=>obj.push(`<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${PW} ${PH}]/Resources<</Font<</F1 3 0 R/F2 4 0 R>>>>/Contents ${6+i*2} 0 R>>`,`<</Length ${t.length}>>\nstream\n${t}\nendstream`));
+ let out='%PDF-1.4\n';const off=obj.map((o,i)=>{const at=out.length;out+=`${i+1} 0 obj\n${o}\nendobj\n`;return at}),x=out.length;
+ out+=`xref\n0 ${obj.length+1}\n0000000000 65535 f \n${off.map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('')}trailer\n<</Size ${obj.length+1}/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`;
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([Uint8Array.from(out,ch=>ch.charCodeAt(0))],{type:'application/pdf'}));
+ a.download=`Attendance Summary - ${ui.co} - ${period(ui.idx).lab}.pdf`.replace(/[\\/:*?"<>|]/g,'-');
+ document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),10000)}
 /* Print from a clean window: no app chrome, real margins, works inside Apps Script too */
 function doPrint(){const el=document.querySelector('.sh');if(!el)return print();
  const w=window.open('','_blank');if(!w)return print();
